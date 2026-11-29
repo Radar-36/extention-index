@@ -1,0 +1,88 @@
+apiVersion: "extensions.radar36.com/v1"
+kind: "Extension"
+metadata:
+  id: "amass"
+  name: "Amass Asset Discovery"
+  version: "0.2.3"
+  description: "Bounded passive domain discovery with a run-owned Amass engine, rigid root-domain scope and reviewable project observations."
+  category: "asset-discovery"
+  presentation:
+    accent: indigo
+    tagline: "Understand domain relationships across an attack surface."
+    tags: ["Domains","Passive discovery"]
+    highlights:
+      - "Credential-free passive discovery with rigid domain scope"
+      - "Private loopback engine and run-owned graph state"
+      - "Review exported domain observations before active testing"
+    useCases:
+      - "Map relationships among authorized domains and hosts"
+      - "Enrich a discovery review with asset context"
+    documentationUrl: https://owasp-amass.github.io/docs/
+    supportUrl: https://github.com/owasp-amass/amass/issues
+spec:
+  execution:
+    type: "long"
+  container:
+    image: "darkmoonradar36c84d91.azurecr.io/extensions/amass@sha256:8d3e96911c76629bd6faaef40bc552cb4c42f97ee95bb5de157fed7100b94600"
+    pull:
+      access: private
+    command:
+      - "/app/run"
+    mode: "headless"
+  resources:
+    cpu: 1
+    memory: "2Gi"
+    disk: "2Gi"
+    interruptible: false
+  inputs:
+    - id: "project"
+      label: "Project"
+      type: "radar.project"
+      required: true
+      display: {group: "Context", order: 1}
+      description: "The project that owns this run and its retained results."
+
+    - id: "domain"
+      label: "Root domain"
+      type: "string"
+      required: true
+      display: {group: "Target", order: 4}
+      description: "One DNS domain or HTTP(S) URL. A URL uses only its exact hostname; its port, path and query are ignored. Wildcards and IP addresses are not supported. Discovery does not authorize testing every returned host."
+      constraints: {minLength: 1, maxLength: 2048, trim: true, singleLine: true}
+
+    - id: "max-time"
+      label: "Maximum runtime in minutes"
+      type: "select"
+      options: ["5", "10"]
+      default: "5"
+      display: {group: "Runtime", order: 90}
+    - id: "authorized"
+      label: "I am authorized to discover assets for this domain"
+      type: "boolean"
+      required: true
+      constraints: {mustBeTrue: true}
+      display: {group: "Authorization", order: 99}
+
+  outputs:
+    - {id: summary, label: Run summary, source: result.summary, view: text}
+    - {id: amass-result, label: Domain observations, source: result.amass.observations, view: table}
+
+  interfaces: []
+  permissions:
+    radar: []
+    egress:
+      - "radar-authorized-targets"
+  contributions:
+    - slot: "project.detail"
+      label: "Run Amass"
+      reads:
+        - "project.name"
+        - "project.description"
+        - "project.project_slug"
+  result:
+    contract: radar36.result/v1
+    artifacts: /workspace/output
+  lifecycle:
+    maxRuntime: "30m"
+    onComplete: "destroy"
+  how_to_use: "Enter one authorized DNS domain or HTTP(S) URL. URLs use only the supplied hostname as the discovery root; subdomains are not expanded to their parent domain. This bounded profile uses credential-free passive sources and an engine bound to loopback inside the run. Review domain observations and confirm ownership before active testing. Select individual rows in Results to review and add informational drafts. Native output remains under Artifacts."

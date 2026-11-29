@@ -1,0 +1,165 @@
+apiVersion: "extensions.radar36.com/v1"
+kind: "Extension"
+metadata:
+  id: "subfinder"
+  name: "Subfinder Domain Discovery"
+  version: "0.3.1"
+  description: "Discovers subdomains from passive intelligence sources and retains source attribution with partial coverage. Review discovered hosts before authorizing active testing."
+  category: "asset-discovery"
+  presentation:
+    accent: cyan
+    tagline: "Find subdomains from passive intelligence sources."
+    tags: ["Passive discovery","Domains","Partial coverage"]
+    highlights:
+      - "Accepts one root domain with bounded provider requests"
+      - "Filters results to the root domain and its subdomains"
+      - "Retains source attribution and partial coverage in run history"
+    useCases:
+      - "Build a domain discovery shortlist"
+      - "Compare passive coverage before active probing"
+    documentationUrl: https://docs.projectdiscovery.io/opensource/subfinder/running
+    supportUrl: https://github.com/projectdiscovery/subfinder/issues
+spec:
+  execution:
+    type: "long"
+  container:
+    image: darkmoonradar36c84d91.azurecr.io/extensions/subfinder@sha256:aa594bb4519ed34181f62443b82ac350e6e1fff913d1e9a40cd25fbe694f16ce
+    pull:
+      access: private
+    command:
+      - "/app/run"
+    mode: "headless"
+  resources:
+    cpu: 1
+    memory: "2Gi"
+    disk: "2Gi"
+    interruptible: false
+  inputs:
+    - id: "project"
+      label: "Project"
+      type: "radar.project"
+      required: true
+      display: {group: "Context", order: 1}
+      description: "The project that owns this run and its retained results."
+
+    - id: "domain"
+      label: "Root domain"
+      type: "string"
+      required: true
+      constraints:
+        trim: true
+        singleLine: true
+        maxLength: 253
+        pattern: '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+\.?'
+        patternMessage: "Enter a root domain such as example.com, without a URL scheme, path, or spaces."
+      display: {group: "Target", order: 4}
+      description: "One root DNS domain, without a scheme, path or wildcard. Discovery does not authorize testing every returned host."
+
+    - id: "max-time"
+      label: "Enumeration time in minutes"
+      type: "select"
+      required: false
+      options:
+        - "1"
+        - "5"
+        - "10"
+      default: "5"
+      display: {group: "Scan options", order: 16}
+      description: "Maximum time spent on passive enumeration, in minutes."
+
+    - id: "rate"
+      label: "Provider requests per second"
+      type: "select"
+      required: false
+      options:
+        - "1"
+        - "5"
+        - "10"
+      default: "5"
+      display: {group: "Scan options", order: 15}
+      description: "Limit requests to passive source providers per second."
+
+    - id: "detailed-progress"
+      label: "Detailed progress"
+      type: "boolean"
+      required: false
+      default: false
+      display: {group: "Scan options", order: 17}
+      description: "Show safe adapter phases, elapsed time and scoped result/source counts. Native -v provider diagnostics remain withheld because they may contain credentials."
+
+    - id: "provider-config"
+      label: "Provider configuration YAML"
+      type: "secret"
+      required: false
+      display: {group: "Authentication", order: 21}
+      description: "Optional provider YAML is stored as a write-only secret and mounted only for this run."
+
+  hooks:
+    review-subfinder:
+      kind: transform
+      runtime: quickjs-wasm/v1
+      reads: [result.subfinder.review_subdomains]
+      limits: {wallMs: 50, memoryMiB: 8, outputBytes: 16384}
+      code: |
+        (ctx) => {
+          const rows = [];
+          let size = 2;
+          for (const item of ctx.result.subfinder.review_subdomains.slice(0, 256)) {
+            const row = {domain: item};
+            const added = JSON.stringify(row).length + (rows.length ? 1 : 0);
+            if (size + added > 4000) break;
+            rows.push(row);
+            size += added;
+          }
+          return rows;
+        }
+      outputSchema:
+        type: array
+        maxItems: 256
+        items:
+          type: object
+          properties:
+            domain: {type: string, maxLength: 253}
+          required: [domain]
+          additionalProperties: false
+  templates:
+    inputs:
+    - max-time
+    - rate
+    - detailed-progress
+    presets:
+    - id: bounded-default
+      name: Bounded default checks
+      values:
+        max-time: '5'
+        rate: '5'
+        detailed-progress: false
+  outputs:
+    - {id: review-omitted, label: "Rows omitted from preview (full list below)", source: result.subfinder.review_omitted, view: text}
+    - id: scope-review
+      label: Scope preview (256 rows max; full list below)
+      source: result.subfinder.review_subdomains
+      view: table
+      transformHook: review-subfinder
+    - {id: summary, label: Run summary, source: result.summary, view: text}
+    - {id: subfinder-result, label: "Subdomains and source coverage", source: result.subfinder, view: json}
+
+  interfaces: []
+  permissions:
+    radar: []
+    egress:
+      - "radar-authorized-targets"
+  contributions:
+    - slot: "project.detail"
+      label: "Discover subdomains with Subfinder"
+      reads:
+        - "project.name"
+        - "project.description"
+        - "project.project_slug"
+  result:
+    contract: radar36.result/v1
+    artifacts: /workspace/output
+  lifecycle:
+    maxRuntime: "30m"
+    onComplete: "destroy"
+  how_to_use: "Run from an authorized project with an explicit root domain. Passive sources require provider network access; optional credentials use the fixed secret mount. Results are filtered to the requested domain and its subdomains, with partial coverage always stated. Review discovered names before using another tool. No asset ingestion, active resolution, port scanning or vulnerability writes."

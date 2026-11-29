@@ -1,0 +1,106 @@
+# Web Vulnerability Console — example Radar36 web-mode extension.
+#
+# The centerpiece example: a browser console for ONE vulnerability that shows
+# every detail field (title, description, severity, CVSS, CWE, CVE, endpoint,
+# remediation, compliance, status) and lets you edit a temporary session copy
+# of the description. The Radar36 vulnerability is never updated.
+#
+# It runs as a long-lived WEB SESSION on an internal no-egress bridge, served
+# to the browser at a web URL, and exposes two EXTERNAL-API inline functions
+# (spec.api.inline) the frontend can call directly to get/set the data —
+# this is the "integrated + injected in the frontend" flow:
+#   - Open the session web URL (mint a ticket via POST .../sessions/{id}/ticket)
+#   - Call POST .../sessions/{id}/api/get-vuln-detail   (GET the whole detail)
+#   - Call POST .../sessions/{id}/api/set-description   (set the description)
+#
+# Local build (for testing the executor):
+#   docker build -t radar36-demo/web-vuln-console:latest ./app
+#   # then replace the image digest below (digest-pinning is enforced in prod).
+
+apiVersion: extensions.radar36.com/v1
+kind: Extension
+
+metadata:
+  id: web-vuln-console
+  name: "Vulnerability Review Console"
+  version: "0.1.1"
+  description: "Reviews a bound vulnerability in a browser console with a temporary editable session copy. Session edits do not update the project vulnerability."
+  icon: 🛡️
+  category: web-console
+
+  presentation:
+    icon: shield
+    accent: indigo
+spec:
+  execution: {type: long}
+  contributions:
+    - slot: vulnerability.detail
+      label: Open vulnerability console
+      reads: [vulnerability.title, vulnerability.description, vulnerability.severity, vulnerability.cvss_score, vulnerability.cvss_vector, vulnerability.cwe, vulnerability.cve_id, vulnerability.endpoint, vulnerability.remediation, vulnerability.compliance, vulnerability.status]
+  container:
+    image: darkmoonradar36c84d91.azurecr.io/extensions/web-vuln-console@sha256:12a9251fb3f367bb90ea1eaec7c53ae3df7cda261adcdb8a8ec1d7ac40118f73
+    pull:
+      access: private
+    command: ["/usr/local/bin/python", "/app/server.py"]
+    mode: web
+
+  resources:
+    cpu: 1
+    memory: 512Mi
+    disk: 1Gi
+
+  inputs:
+    - id: vulnerability
+      display: {group: "Context", order: 11}
+      label: Vulnerability
+      type: radar.vulnerability
+      required: true
+
+  # Web mode requires an http integration interface WITH the container port the
+  # registry reverse-proxies to.
+  interfaces:
+    - id: http
+      type: http
+      route: integration
+      port: 8080
+
+  identity:
+    radar:
+      bind: run
+      audience: api
+
+  permissions:
+    radar: [vulnerability:read]
+    egress: []
+
+  result:
+    contract: radar36.result/v1
+    artifacts: /workspace/output
+
+  # External-API inline functions: callable from the frontend at
+  # /api/registry/sessions/{id}/api/{name}. The extension's own served UI also
+  # calls the same container endpoints via relative URLs.
+  api:
+    basePath: /api
+    inline:
+      - name: get-vuln-detail
+        method: GET
+        path: /get-vuln-detail
+        description: Return every detail field of the bound vulnerability
+        output: {type: json}
+      - name: set-description
+        method: POST
+        path: /set-description
+        description: Update only the session copy of the description; Radar36 is unchanged
+        input:
+          type: json
+          schema:
+            type: object
+            properties:
+              description: {type: string}
+            required: [description]
+        output: {type: json}
+
+  lifecycle:
+    maxRuntime: 2h
+    onComplete: destroy

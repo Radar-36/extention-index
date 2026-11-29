@@ -1,0 +1,175 @@
+apiVersion: extensions.radar36.com/v1
+kind: Extension
+metadata:
+  id: testssl
+  name: "testssl.sh TLS Scanner"
+  version: "0.3.3"
+  description: "Checks TLS protocols and server configuration on one authorized public endpoint. Review selected findings before adding them as project drafts."
+  icon: 🔒
+  category: security-testing
+  presentation:
+    accent: emerald
+    tagline: "Review TLS configuration and import actionable findings."
+    tags: ["TLS","Public endpoint","Reviewed import"]
+    highlights:
+      - "Runs testssl.sh against one authorized public TLS endpoint"
+      - "Protocol and server-default checks with severity filtering"
+      - "Explicitly imports reviewed findings as draft vulnerabilities"
+    useCases:
+      - "Review a public HTTPS endpoint's TLS configuration"
+      - "Create evidence-backed drafts without modifying existing issues"
+    documentationUrl: https://testssl.sh/
+    supportUrl: https://github.com/testssl/testssl.sh/issues
+spec:
+  execution: {type: long}
+  container:
+    image: darkmoonradar36c84d91.azurecr.io/extensions/testssl@sha256:873f039cbb2a3b930ec3f327b07751f9bf12a3a34e689a18e0084dcabc0ae068
+    pull: {access: private}
+    command: [/app/run]
+    mode: headless
+  resources: {cpu: 1, memory: 2Gi, disk: 2Gi, interruptible: false}
+  inputs:
+    - id: target
+      label: TLS endpoint
+      description: Public HTTPS origin or public DNS host with an optional port. Credentials, paths, queries, fragments, wildcard targets, and non-public destinations are rejected.
+      type: string
+      required: true
+      source: vul.endpoint
+      constraints: {minLength: 1, maxLength: 260, maxBytes: 260, trim: true, singleLine: true, format: http-target}
+      display: {group: Scan, order: 1, placeholder: "https://authorized.example:443", control: input}
+      serializeHook: normalize-testssl-target
+    - id: profile
+      label: TLS checks
+      type: select
+      required: true
+      options: [protocols, server-defaults]
+      default: protocols
+      display: {group: Scan, order: 2}
+    - id: minimum-severity
+      label: Minimum imported severity
+      description: testssl.sh still performs the selected checks; its native JSON output omits findings below this severity, except scanner warnings.
+      type: select
+      required: true
+      options: [LOW, MEDIUM, HIGH, CRITICAL]
+      default: LOW
+      display: {group: Scan, order: 3}
+    - id: command-preview
+      label: Command preview
+      type: text
+      computeHook: preview-testssl-command
+      constraints: {maxLength: 420, maxBytes: 420, singleLine: true}
+      display: {group: Scan, order: 4, control: input}
+    - id: authorized
+      label: I am authorized to scan this TLS endpoint
+      type: boolean
+      required: true
+      default: false
+      constraints: {mustBeTrue: true}
+      display: {group: Authorization, order: 20}
+  hooks:
+    normalize-testssl-target:
+      kind: serialize
+      runtime: quickjs-wasm/v1
+      reads: [inputs.target]
+      code: |
+        (ctx) => {
+          const raw = ctx.inputs.target.trim();
+          const value = raw.includes("://") ? raw : "https://" + raw;
+          const match = /^https:\/\/([A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)(?::([0-9]{1,5}))?\/?$/i.exec(value);
+          if (!match) throw new TypeError("Use one HTTPS hostname or IPv4 address with an optional port.");
+          const host = match[1].toLowerCase();
+          if (host.startsWith(".") || host.endsWith(".") || host.includes("..") || !host.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) throw new TypeError("The TLS hostname is invalid.");
+          if (!host.includes(".")) throw new TypeError("Use a public DNS name or public IPv4 address.");
+          const numericParts = host.split(".");
+          if (numericParts.every((part) => /^(?:[0-9]+|0x[0-9a-f]+)$/i.test(part)) &&
+              (numericParts.length !== 4 || numericParts.some((part) => !/^(?:0|[1-9][0-9]{0,2})$/.test(part) || Number(part) > 255))) throw new TypeError("Numeric targets must use canonical dotted-decimal IPv4 notation.");
+          if (numericParts.length === 4 && numericParts.every((part) => /^(?:0|[1-9][0-9]{0,2})$/.test(part))) {
+            const [a, b, c] = numericParts.map(Number);
+            if (a === 0 || a === 10 || a === 127 || a >= 224 ||
+                (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+                (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+                (a === 192 && b === 0 && (c === 0 || c === 2)) || (a === 192 && b === 88 && c === 99) ||
+                (a === 198 && (b === 18 || b === 19)) || (a === 198 && b === 51 && c === 100) ||
+                (a === 203 && b === 0 && c === 113)) throw new TypeError("Use a public DNS name or public IPv4 address.");
+          }
+          const port = Number(match[2] || "443");
+          if (!Number.isInteger(port) || port < 1 || port > 65535) throw new TypeError("The TLS port must be between 1 and 65535.");
+          return host + ":" + port;
+        }
+      outputSchema: {type: string, minLength: 3, maxLength: 260}
+    preview-testssl-command:
+      kind: compute
+      runtime: quickjs-wasm/v1
+      reads: [inputs.target, inputs.profile, inputs.minimum-severity]
+      code: '(ctx) => "testssl.sh " + (ctx.inputs.profile === "server-defaults" ? "--server-defaults" : "--protocols") + " --severity " + ctx.inputs["minimum-severity"] + " " + ctx.inputs.target.trim()'
+      outputSchema: {type: string, maxLength: 420}
+    review-testssl-findings:
+      kind: transform
+      runtime: quickjs-wasm/v1
+      reads: [result.scan.findings]
+      limits: {wallMs: 50, memoryMiB: 8, outputBytes: 16384}
+      code: |
+        (ctx) => {
+          const actionable = new Set(["LOW", "MEDIUM", "HIGH", "CRITICAL"]);
+          if (!Array.isArray(ctx.result.scan.findings)) throw new TypeError("The scanner findings are unavailable.");
+          return ctx.result.scan.findings.filter((item) => item && actionable.has(item.severity)).slice(0, 25).map((item) => ({
+            check: String(item.id || "").slice(0, 96),
+            severity: String(item.severity || "").slice(0, 16),
+            finding: String(item.finding || "").slice(0, 160),
+            cve: String(item.cve || "").slice(0, 64),
+            cwe: String(item.cwe || "").slice(0, 64),
+            address: String(item.ip || "").slice(0, 64),
+            port: String(item.port || "").slice(0, 5)
+          }));
+        }
+      outputSchema:
+        type: array
+        maxItems: 25
+        items:
+          type: object
+          properties:
+            check: {type: string, maxLength: 96}
+            severity: {type: string, maxLength: 16}
+            finding: {type: string, maxLength: 160}
+            cve: {type: string, maxLength: 64}
+            cwe: {type: string, maxLength: 64}
+            address: {type: string, maxLength: 64}
+            port: {type: string, maxLength: 5}
+          required: [check, severity, finding, cve, cwe, address, port]
+          additionalProperties: false
+  templates:
+    inputs:
+    - profile
+    - minimum-severity
+    presets:
+    - id: bounded-default
+      name: Bounded default checks
+      values:
+        profile: protocols
+        minimum-severity: LOW
+  outputs:
+    - {id: summary, label: Scan summary, source: result.summary, view: text}
+    - id: findings
+      label: Actionable findings
+      source: result.scan.findings
+      view: table
+      transformHook: review-testssl-findings
+      import: {kind: vulnerabilities, tool: testssl, format: json, source: result.scan}
+  interfaces: []
+  permissions:
+    radar: []
+    egress: [radar-authorized-targets]
+  contributions:
+    - slot: project.detail
+      label: Scan TLS with testssl.sh
+      icon: 🔒
+      reads: [project.name, project.description, project.project_slug]
+    - slot: vulnerability.detail
+      label: Run testssl.sh
+      icon: 🔒
+      reads: [project.name, project.description, project.project_slug, vulnerability.title, vulnerability.description, vulnerability.endpoint]
+  result:
+    contract: radar36.result/v1
+    artifacts: /workspace/output
+  lifecycle: {maxRuntime: 30m, onComplete: destroy}
+  how_to_use: Run this extension from a project or vulnerability, enter one authorized public HTTPS origin or host:port, choose the checks and minimum severity, and confirm authorization. The browser validates and normalizes parameters with isolated QuickJS hooks; the shell adapter resolves one public IPv4 address, pins the scan to it, and rejects local, private, link-local, shared, multicast, reserved, and documentation destinations. When the scan completes, review the actionable table and use Create draft vulnerabilities to import at most 25 LOW, MEDIUM, HIGH, or CRITICAL findings through the project-authorized Radar36 API. INFO, WARN, DEBUG, and passing checks never create records. Existing title/endpoint/scope matches are skipped, and no existing vulnerability is modified.

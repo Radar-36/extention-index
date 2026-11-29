@@ -1,0 +1,65 @@
+apiVersion: extensions.radar36.com/v1
+kind: Extension
+metadata:
+  id: ifconfig-me
+  name: "Public IP Lookup"
+  version: "1.0.0"
+  description: "Shows the public IP address reported by ifconfig.me for this browser. Runs without a VM or container."
+  icon: 🌐
+  category: utilities
+  presentation:
+    icon: globe
+    accent: indigo
+spec:
+  execution: {type: browser}
+  browser:
+    request:
+      url: https://ifconfig.me/ip
+      responseType: text
+      maxBytes: 64
+      timeoutMs: 5000
+  inputs: []
+  permissions: {radar: [], egress: []}
+  contributions:
+    - slot: project.detail
+      label: Check public IP
+      icon: 🌐
+      reads: [project.name]
+  hooks:
+    parse-public-ip:
+      kind: transform
+      runtime: quickjs-wasm/v1
+      reads: [result.response]
+      code: |
+        (ctx) => {
+          const value = ctx.result.response.trim();
+          const ipv4 = (text) => {
+            const parts = text.split(".");
+            return parts.length === 4 && parts.every((part) => /^(0|[1-9][0-9]{0,2})$/.test(part) && Number(part) <= 255);
+          };
+          const ipv6 = (text) => {
+            if (!text.includes(":") || !/^[0-9a-f:.]+$/i.test(text)) return false;
+            if (text.includes(":::") || (text.startsWith(":") && !text.startsWith("::")) || (text.endsWith(":") && !text.endsWith("::"))) return false;
+            const halves = text.split("::");
+            if (halves.length > 2) return false;
+            const groups = text.replace("::", ":").split(":").filter(Boolean);
+            let count = 0;
+            for (let index = 0; index < groups.length; index += 1) {
+              const group = groups[index];
+              if (group.includes(".")) {
+                if (index !== groups.length - 1 || !text.endsWith(group) || !ipv4(group)) return false;
+                count += 2;
+              } else {
+                if (!/^[0-9a-f]{1,4}$/i.test(group)) return false;
+                count += 1;
+              }
+            }
+            return halves.length === 2 ? count < 8 : count === 8;
+          };
+          if (value.length > 45 || (!ipv4(value) && !ipv6(value))) throw new TypeError("ifconfig.me did not return an IP address.");
+          return value;
+        }
+      outputSchema: {type: string, minLength: 2, maxLength: 45}
+  outputs:
+    - {id: public-ip, label: Public IP address, source: result.response, view: text, transformHook: parse-public-ip}
+  how_to_use: Run Check public IP from a project. Radar36 makes one credential-free browser request to https://ifconfig.me/ip, passes only the bounded text response into isolated QuickJS, and displays the validated IPv4 or IPv6 address. The action does not select a VM, launch a container, create a server run, or write project data.

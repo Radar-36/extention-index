@@ -1,0 +1,10 @@
+diff --git a/engine/api/server/server.go b/engine/api/server/server.go
+--- a/engine/api/server/server.go
++++ b/engine/api/server/server.go
+@@ -53,5 +53,5 @@
+ 		srv: &http.Server{
+-			Addr:         ":4000",
++			Addr:         "127.0.0.1:4000",
+ 			Handler:      r,
+ 			ReadTimeout:  15 * time.Second,
+ 			WriteTimeout: 15 * time.Second,

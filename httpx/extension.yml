@@ -1,0 +1,107 @@
+apiVersion: "extensions.radar36.com/v1"
+kind: "Extension"
+metadata:
+  id: "httpx"
+  name: "httpx HTTP Discovery"
+  version: "0.2.2"
+  description: "Bounded single-URL HTTP probing with response status, page title and technology observations for project review."
+  category: "asset-discovery"
+  presentation:
+    accent: cyan
+    tagline: "Identify responding web services and their technology."
+    tags: ["HTTP probing","Web services"]
+    highlights:
+      - "Explicit single-target HTTP or HTTPS probing"
+      - "Native JSONL carries response and technology metadata"
+      - "Redirects and protocol fallback are disabled"
+    useCases:
+      - "Triage discovered web services"
+      - "Review status, title and technology before a scan"
+    documentationUrl: https://docs.projectdiscovery.io/opensource/httpx/running
+    supportUrl: https://github.com/projectdiscovery/httpx/issues
+spec:
+  execution:
+    type: "long"
+  container:
+    image: "darkmoonradar36c84d91.azurecr.io/extensions/httpx@sha256:ef22ea01a7d1b74116343fd2a92c854d07985e711bda3c2cd916a2b06d4ba6f5"
+    pull:
+      access: private
+    command:
+      - "/app/run"
+    mode: "headless"
+  resources:
+    cpu: 1
+    memory: "2Gi"
+    disk: "2Gi"
+    interruptible: false
+  inputs:
+    - id: "project"
+      label: "Project"
+      type: "radar.project"
+      required: true
+      display: {group: "Context", order: 1}
+      description: "The project that owns this run and its retained results."
+
+    - id: "target"
+      label: "HTTP(S) target"
+      type: "url"
+      required: true
+      display: {group: "Target", order: 3}
+      description: "One authorized HTTP(S) URL. Review the exact destination before starting."
+      constraints: {format: "http-target", minLength: 1, maxLength: 2048, trim: true, singleLine: true}
+
+    - id: "rate"
+      label: "Requests per second"
+      type: "select"
+      required: false
+      options:
+        - "1"
+        - "5"
+        - "10"
+      default: "5"
+      display: {group: "Scan options", order: 15}
+      description: "Maximum requests per second."
+
+    - id: "max-time"
+      label: "Maximum runtime in minutes"
+      type: "select"
+      required: false
+      options: ["1", "5", "10"]
+      default: "5"
+      display: {group: "Runtime", order: 90}
+    - id: "authorized"
+      label: "I am authorized to assess the target or query above"
+      type: "boolean"
+      required: true
+      constraints: {mustBeTrue: true}
+      display: {group: "Authorization", order: 99}
+
+  outputs:
+    - {id: summary, label: Run summary, source: result.summary, view: text}
+    - {id: httpx-result, label: HTTP observations, source: result.httpx.observations, view: table}
+
+  interfaces: []
+  permissions:
+    radar: []
+    egress:
+      - "radar-authorized-targets"
+  contributions:
+    - slot: "project.detail"
+      label: "Run httpx"
+      reads:
+        - "project.name"
+        - "project.description"
+        - "project.project_slug"
+  templates:
+    inputs: ["rate"]
+    presets:
+      - id: bounded-default
+        name: Bounded default settings
+        values: {"rate":"5"}
+  result:
+    contract: radar36.result/v1
+    artifacts: /workspace/output
+  lifecycle:
+    maxRuntime: "30m"
+    onComplete: "destroy"
+  how_to_use: "Run from the owning project, confirm the exact authorized target and bounded scan options, then review individual result rows before adding selected project drafts. JSON results and native reports remain under Artifacts."

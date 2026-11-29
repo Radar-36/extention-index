@@ -1,0 +1,87 @@
+# A VNC desktop delivered to the browser through the Radar36 WebSocket tunnel.
+#
+# READ THIS BEFORE COPYING: the manifest declares `mode: web` with an `http`
+# interface. Both web and remote modes support an HTTP/WebSocket desktop.
+# Raw VNC/RDP forwarding is not provided by the generic extension executor.
+#
+# So VNC reaches the browser the way it actually works today: x11vnc serves RFB
+# on loopback, websockify bridges it to WebSocket and serves the noVNC client on
+# one HTTP port, and the registry forwards that port. See app/start.sh.
+#
+# Swap xterm in app/Dockerfile for the GUI tool you want (Burp Suite, ZAP, a
+# browser). Package-repository egress is requested. The executor's shared bridge does
+# not provide peer-session isolation; see README.md before approval.
+#
+# Build, test, publish, and re-pin after source changes; a local build has no
+# published repository digest.
+
+apiVersion: extensions.radar36.com/v1
+kind: Extension
+
+metadata:
+  id: vnc-desktop
+  name: "Linux Desktop Session"
+  version: "0.2.0"
+  description: "Provides a Linux desktop and terminal through an authenticated browser session. Opens an extension desktop, not a connection to the target host."
+  icon: 🖥️
+  category: remote-desktop
+
+  presentation:
+    icon: terminal
+    accent: slate
+spec:
+  execution: {type: long}
+  contributions:
+    - slot: project.detail
+      label: Open desktop
+      reads: [project.name]
+  container:
+    image: darkmoonradar36c84d91.azurecr.io/extensions/vnc-desktop@sha256:e55d5acbcd6bf0dbc4a80b91a01801ed086ee0605c81c2d05aef11476148f4fb
+    pull:
+      access: private
+    # The image clears its ENTRYPOINT, so this runs directly. command is
+    # appended to the entrypoint, never substituted for it.
+    command: ["/usr/local/bin/start.sh"]
+    mode: web
+    securityProfile: desktop
+
+  resources:
+    # An X server plus a browser-side codec is heavier than a plain web app.
+    cpu: 2
+    memory: 4Gi
+    disk: 20Gi
+
+  inputs: []
+
+  # 8080 is websockify: it serves the noVNC client AND proxies the WebSocket to
+  # x11vnc on loopback:5900. 5900 itself is deliberately NOT declared — nothing
+  # would forward it.
+  interfaces:
+    - id: http
+      type: http
+      route: integration
+      port: 8080
+
+  permissions:
+    radar: []
+    egress: ["package-repositories"]
+
+  result:
+    contract: radar36.result/v1
+    artifacts: /workspace/output
+
+  how_to_use: >-
+    Install packages in the desktop terminal with apt-get update, then apt-get install PACKAGE.
+    Pause and Resume in project run controls preserve the running session. Installed
+    packages remain for this session only; Stop destroys the container filesystem.
+    For an approved project-bound desktop session, save deliverables in
+    /workspace/output before ending the session. Stop the session to upload
+    that directory to isolated project-file storage, then download files from
+    Extension logs, select the run, and open Artifacts. Home/Desktop and other
+    workspace files are temporary. Opening the desktop does not generate a
+    report; existing approval and runtime acceptance requirements still apply.
+  lifecycle:
+    # A desktop session holds a concurrency slot for its whole life — stop it
+    # from the console when you are done rather than leaning on this.
+    maxRuntime: 2h
+    onComplete: destroy

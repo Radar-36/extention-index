@@ -1,0 +1,11 @@
+Linux Desktop Session
+
+Install packages in the terminal:
+  apt-get update
+  apt-get install PACKAGE
+
+You are root inside this disposable desktop container, not on the VM host.
+Use Pause/Resume in the project run controls to retain applications and packages.
+Pausing still reserves VM resources and does not extend the session lifetime.
+Stop ends the session and removes installed packages and the container filesystem.
+Save deliverables in /workspace/output before Stop; this folder is exported.

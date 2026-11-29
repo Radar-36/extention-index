@@ -1,0 +1,217 @@
+apiVersion: extensions.radar36.com/v1
+kind: Extension
+
+metadata:
+  id: katana
+  name: "Katana Web Crawler"
+  version: "0.2.1"
+  description: "Crawls one authorized website and returns discovered URLs, JavaScript files and parameterized URLs for scope review."
+  icon: 🕸️
+  category: asset-discovery
+
+  presentation:
+    accent: violet
+    tagline: "Discover the paths through your web application."
+    tags: ["Web crawling","JavaScript","URL discovery"]
+    highlights:
+      - "Bounded crawl depth, duration, pages and request rate"
+      - "Filters returned URLs to the exact target authority"
+      - "Optional authentication headers stay out of results"
+    useCases:
+      - "Map application paths before testing"
+      - "Review coverage of a known vulnerability endpoint"
+    documentationUrl: https://docs.projectdiscovery.io/opensource/katana/running
+    supportUrl: https://github.com/projectdiscovery/katana/issues
+spec:
+  execution:
+    type: long
+
+  contributions:
+    - slot: project.detail
+      label: Crawl with Katana
+      reads: [project.name, project.project_slug]
+    - slot: vulnerability.detail
+      label: Crawl with Katana
+      icon: 🕸️
+      reads:
+        - vulnerability.title
+        - vulnerability.endpoint
+        - project.name
+        - project.project_slug
+
+  container:
+    image: darkmoonradar36c84d91.azurecr.io/extensions/katana@sha256:eeb30d6257cf958984f65070366cd0b85033c8864c4a19cda132ec965f3b75c7
+    pull:
+      access: private
+    command: ["run"]
+    mode: headless
+
+  resources:
+    cpu: 1
+    memory: 1Gi
+    disk: 2Gi
+    interruptible: true
+
+  inputs:
+    - id: project
+      label: Project
+      type: radar.project
+      required: true
+      display: {group: "Context", order: 1}
+
+    - id: vulnerability
+      label: Vulnerability
+      type: radar.vulnerability
+      required: false
+      display: {group: "Context", order: 2}
+      description: "The existing issue used as context for this run."
+
+    - id: target
+      label: Authorized target URL
+      description: Prefilled from the vulnerability endpoint. Confirm that the
+        selected project is authorized to crawl this exact target.
+      type: url
+      required: true
+      source: vulnerability.endpoint
+      env: KATANA_TARGET
+      display: {group: "Target", order: 3}
+      constraints: {minLength: 1, maxLength: 2048, trim: true, singleLine: true}
+
+    - id: depth
+      label: Crawl depth
+      type: select
+      required: false
+      options: ["1", "2", "3", "4", "5"]
+      default: "3"
+      env: KATANA_DEPTH
+      display: {group: "Scan options", order: 11}
+      description: "Maximum link depth to follow from the starting URL."
+
+    - id: crawl-duration
+      label: Crawl duration
+      type: select
+      required: false
+      options: [1m, 5m, 10m]
+      default: 5m
+      env: KATANA_CRAWL_DURATION
+      display: {group: "Scan options", order: 12}
+      description: "Maximum time allowed for the crawler."
+
+    - id: max-pages
+      label: Maximum pages per domain
+      type: select
+      required: false
+      options: ["100", "250", "500"]
+      default: "250"
+      env: KATANA_MAX_PAGES
+      display: {group: "Scan options", order: 13}
+      description: "Native per-domain crawl page limit, not a total request budget. Persisted URLs use the same cap."
+
+    - id: rate-limit
+      label: Requests per second
+      type: select
+      required: false
+      options: ["1", "5", "10"]
+      default: "5"
+      env: KATANA_RATE_LIMIT
+      display: {group: "Scan options", order: 14}
+      description: "Maximum crawler requests per second."
+
+    - id: js-crawl
+      label: Parse JavaScript endpoints
+      type: boolean
+      required: false
+      default: true
+      env: KATANA_JS_CRAWL
+      display: {group: "Scan options", order: 17}
+      description: "Parse JavaScript for endpoints during the crawl; this does not enable a headless browser."
+
+    - id: auth-headers
+      label: Authentication headers
+      description: Optional write-only header lines for the authorized target,
+        for example Authorization or Cookie. They are never returned in results.
+      type: secret
+      required: false
+      env: KATANA_AUTH_HEADERS
+      display: {group: "Authentication", order: 22}
+
+
+  hooks:
+    review-katana:
+      kind: transform
+      runtime: quickjs-wasm/v1
+      reads: [result.katana.review_urls]
+      limits: {wallMs: 50, memoryMiB: 8, outputBytes: 16384}
+      code: |
+        (ctx) => {
+          const rows = [];
+          let size = 2;
+          for (const item of ctx.result.katana.review_urls.slice(0, 256)) {
+            const row = {url: item};
+            const added = JSON.stringify(row).length + (rows.length ? 1 : 0);
+            if (size + added > 4000) break;
+            rows.push(row);
+            size += added;
+          }
+          return rows;
+        }
+      outputSchema:
+        type: array
+        maxItems: 256
+        items:
+          type: object
+          properties:
+            url: {type: string, maxLength: 2048}
+          required: [url]
+          additionalProperties: false
+  templates:
+    inputs:
+    - depth
+    - crawl-duration
+    - max-pages
+    - rate-limit
+    - js-crawl
+    presets:
+    - id: bounded-default
+      name: Bounded default checks
+      values:
+        depth: '3'
+        crawl-duration: 5m
+        max-pages: '250'
+        rate-limit: '5'
+        js-crawl: true
+  outputs:
+    - {id: review-omitted, label: "Rows omitted from preview (full list below)", source: result.katana.review_omitted, view: text}
+    - id: scope-review
+      label: Scope preview (256 rows max; full list below)
+      source: result.katana.review_urls
+      view: table
+      transformHook: review-katana
+    - {id: summary, label: Run summary, source: result.summary, view: text}
+    - {id: katana-result, label: "Crawl results", source: result.katana, view: json}
+
+  interfaces: []
+
+  identity:
+    radar:
+      bind: run
+      audience: api
+
+  permissions:
+    radar: ["vulnerability:read"]
+    egress: [radar-authorized-targets]
+
+  result:
+    contract: radar36.result/v1
+    artifacts: /workspace/output
+
+  how_to_use: >-
+    Open a project or vulnerability with an authorized HTTP(S) endpoint, choose Crawl with
+    Katana, review the exact target and bounded crawl settings, then start the
+    run on a ready tenant VM. Review discovered URLs and explicitly select in-scope
+    targets before manually launching Dalfox or SQLMap. No records are modified. Use authentication headers only for credentials
+    explicitly issued for this assessment.
+
+  lifecycle:
+    maxRuntime: 15m
+    onComplete: destroy

@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly input_file=/workspace/input.json
+readonly output_dir=/workspace/output
+readonly output_file="$output_dir/result.json"
+readonly report_file=/tmp/testssl-report.json
+readonly saved_report="$output_dir/reports/testssl.json"
+
+fail() {
+  rm -f "$output_file" "$report_file" "$saved_report"
+  printf '{"level":"ERROR","msg":"testssl.failed","error":"%s"}\n' "$1" >&2
+  exit 1
+}
+
+is_public_ipv4() {
+  local ip=$1 a b c d
+  IFS=. read -r a b c d <<< "$ip"
+  [[ $a =~ ^(0|[1-9][0-9]{0,2})$ && $b =~ ^(0|[1-9][0-9]{0,2})$ && $c =~ ^(0|[1-9][0-9]{0,2})$ && $d =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
+  (( a <= 255 && b <= 255 && c <= 255 && d <= 255 )) || return 1
+  if (( a == 0 || a == 10 || a == 127 || a >= 224 ||
+        (a == 100 && b >= 64 && b <= 127) || (a == 169 && b == 254) ||
+        (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) ||
+        (a == 192 && b == 0 && (c == 0 || c == 2)) || (a == 192 && b == 88 && c == 99) ||
+        (a == 198 && (b == 18 || b == 19)) || (a == 198 && b == 51 && c == 100) ||
+        (a == 203 && b == 0 && c == 113) )); then
+    return 1
+  fi
+  return 0
+}
+
+validate_target() {
+  local candidate=$1 label numeric_address octet
+  local -a labels
+  [[ $candidate =~ ^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)(:([0-9]{1,5}))?$ ]] || fail "target must be a DNS name or IPv4 address with an optional port"
+  host=${BASH_REMATCH[1],,}
+  port=${BASH_REMATCH[4]:-443}
+  (( 10#$port >= 1 && 10#$port <= 65535 )) || fail "target port is outside 1-65535"
+  [[ $host != .* && $host != *. && $host != *..* ]] || fail "target hostname is invalid"
+  IFS=. read -r -a labels <<< "$host"
+  numeric_address=true
+  for label in "${labels[@]}"; do
+    [[ $label =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "target hostname is invalid"
+    if [[ ! $label =~ ^[0-9]+$ && ! $label =~ ^0x[0-9a-f]+$ ]]; then
+      numeric_address=false
+    fi
+  done
+  if [[ $numeric_address == true ]]; then
+    [[ ${#labels[@]} -eq 4 ]] || fail "numeric targets must use canonical dotted-decimal IPv4 notation"
+    for octet in "${labels[@]}"; do
+      if [[ ! $octet =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( 10#$octet > 255 )); then
+        fail "numeric targets must use canonical dotted-decimal IPv4 notation"
+      fi
+    done
+    is_public_ipv4 "$host" || fail "target must use a public DNS name or public IPv4 address"
+  else
+    [[ $host == *.* ]] || fail "target must use a public DNS name or public IPv4 address"
+  fi
+  canonical_target="$host:$((10#$port))"
+}
+
+if [[ ${1:-} == "--help" ]]; then
+  printf 'Reads /workspace/input.json, runs testssl.sh 3.2.4, and writes /workspace/output/result.json.\n'
+  exit 0
+fi
+if [[ ${1:-} == "--validate-target" ]]; then
+  [[ $# -eq 2 ]] || fail "--validate-target requires one target"
+  validate_target "$2"
+  printf '%s\n' "$canonical_target"
+  exit 0
+fi
+
+rm -f "$output_file" "$report_file" "$saved_report"
+[[ -r "$input_file" ]] || fail "input file is missing"
+[[ $(wc -c < "$input_file") -le 1048576 ]] || fail "input exceeds 1 MiB"
+
+jq -e '
+  (.inputs | type == "array") and
+  ([.inputs[].id] | length == (unique | length)) and
+  all(.inputs[]; (.id | IN("target", "profile", "minimum-severity", "command-preview", "authorized")))
+' "$input_file" >/dev/null 2>&1 || fail "input envelope is invalid"
+
+read_value() {
+  jq -er --arg id "$1" '[.inputs[] | select(.id == $id)][0].value | select(type == "string")' "$input_file" 2>/dev/null
+}
+
+target=$(read_value target) || fail "target must be text"
+profile=$(read_value profile) || fail "profile must be text"
+minimum_severity=$(read_value minimum-severity) || fail "minimum severity must be text"
+authorized=$(jq -er '[.inputs[] | select(.id == "authorized")][0].value | select(type == "boolean")' "$input_file" 2>/dev/null) || fail "authorization must be boolean"
+[[ $authorized == true ]] || fail "scan authorization was not confirmed"
+
+validate_target "$target"
+
+case "$profile" in
+  protocols) profile_flag=--protocols ;;
+  server-defaults) profile_flag=--server-defaults ;;
+  *) fail "TLS profile is unsupported" ;;
+esac
+case "$minimum_severity" in
+  LOW|MEDIUM|HIGH|CRITICAL) ;;
+  *) fail "minimum severity is unsupported" ;;
+esac
+
+resolved_ip=$(getent ahostsv4 "$host" | awk 'NR == 1 {print $1}')
+[[ -n $resolved_ip && $resolved_ip != *[[:space:]]* ]] || fail "target DNS resolution failed"
+is_public_ipv4 "$resolved_ip" || fail "target must resolve to a public IPv4 address"
+
+printf '{"level":"INFO","msg":"testssl.started","target":"%s","resolved_ip":"%s","profile":"%s","minimum_severity":"%s"}\n' \
+  "$canonical_target" "$resolved_ip" "$profile" "$minimum_severity"
+
+export HOME=/tmp TMPDIR=/tmp LANG=C.UTF-8 LC_ALL=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin
+if ! timeout --signal=TERM --kill-after=5s 10m /usr/local/bin/testssl.sh \
+  --quiet --warnings batch --color 0 --openssl /usr/bin/openssl \
+  --connect-timeout 5 --openssl-timeout 10 --ip "$resolved_ip" \
+  --severity "$minimum_severity" --jsonfile "$report_file" --overwrite \
+  "$profile_flag" "$canonical_target" >/dev/null 2>&1; then
+  fail "testssl.sh scan failed or timed out"
+fi
+
+[[ -s $report_file ]] || fail "testssl.sh did not produce a JSON report"
+[[ $(wc -c < "$report_file") -le 4194304 ]] || fail "testssl.sh report exceeds 4 MiB"
+jq -e --arg ip "$resolved_ip" --arg port "$((10#$port))" \
+  -f "$(dirname "$0")/validate-report.jq" "$report_file" >/dev/null 2>&1 || fail "testssl.sh report failed integrity checks"
+
+mkdir -p "$output_dir"
+jq -n \
+  --arg target "$canonical_target" \
+  --arg resolvedIp "$resolved_ip" \
+  --arg profile "$profile" \
+  --arg minimumSeverity "$minimum_severity" \
+  --slurpfile findings "$report_file" '
+  ($findings[0] | map(select(.severity | IN("LOW", "MEDIUM", "HIGH", "CRITICAL")))) as $actionable |
+  {
+    contract: "radar36.result/v1",
+    status: "ok",
+    summary: (if ($actionable | length) == 0 then "No actionable TLS findings." else "\($actionable | length) actionable TLS finding(s) require review." end),
+    scan: {
+      tool: "testssl.sh",
+      version: "3.2.4",
+      target: $target,
+      resolvedIp: $resolvedIp,
+      profile: $profile,
+      minimumSeverity: $minimumSeverity,
+      findings: $findings[0]
+    }
+  }
+' > "$output_file" || fail "could not write the Radar36 result"
+[[ $(wc -c < "$output_file") -le 4194304 ]] || fail "result exceeds 4 MiB"
+total=$(( $(wc -c < "$output_file") + $(wc -c < "$report_file") ))
+[[ $total -le 8323072 ]] || fail "reports exceed the artifact collection budget"
+mkdir -p "$output_dir/reports"
+cp "$report_file" "$saved_report" || fail "could not retain the native TLS report"
+chmod 0664 "$output_file"
+rm -f "$report_file"
+printf '{"level":"INFO","msg":"testssl.completed","actionable":%s}\n' "$(jq '[.scan.findings[] | select(.severity | IN("LOW", "MEDIUM", "HIGH", "CRITICAL"))] | length' "$output_file")"

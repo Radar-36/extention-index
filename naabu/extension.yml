@@ -1,0 +1,116 @@
+apiVersion: "extensions.radar36.com/v1"
+kind: "Extension"
+metadata:
+  id: "naabu"
+  name: "Naabu Port Discovery"
+  version: "0.2.3"
+  description: "Bounded TCP connect discovery for one authorized host, with verified ports and retained project observations."
+  category: "asset-discovery"
+  presentation:
+    accent: cyan
+    tagline: "Find open TCP ports with a bounded probe profile."
+    tags: ["TCP connect","Port discovery"]
+    highlights:
+      - "One explicit host and at most sixteen TCP ports"
+      - "Unprivileged TCP connect mode matches the platform runtime"
+      - "Verified ports remain informational observations for review"
+    useCases:
+      - "Discover exposed TCP services"
+      - "Select ports for a reviewed service inspection"
+    documentationUrl: https://docs.projectdiscovery.io/opensource/naabu/usage
+    supportUrl: https://github.com/projectdiscovery/naabu/issues
+spec:
+  execution:
+    type: "long"
+  container:
+    image: "darkmoonradar36c84d91.azurecr.io/extensions/naabu@sha256:45b26facdf219237ac7fbbc7a956b3b90b9a361cb22e1ccda9d5c57a371127b2"
+    pull:
+      access: private
+    command:
+      - "/app/run"
+    mode: "headless"
+  resources:
+    cpu: 1
+    memory: "2Gi"
+    disk: "2Gi"
+    interruptible: false
+  inputs:
+    - id: "project"
+      label: "Project"
+      type: "radar.project"
+      required: true
+      display: {group: "Context", order: 1}
+      description: "The project that owns this run and its retained results."
+
+    - id: "target"
+      label: "Host or IP"
+      type: "string"
+      required: true
+      display: {group: "Target", order: 3}
+      description: "One authorized hostname or IP address; no CIDR ranges, wildcard targets or CLI flags."
+      constraints: {minLength: 1, maxLength: 253, trim: true, singleLine: true}
+
+    - id: "ports"
+      label: "TCP ports"
+      type: "string"
+      required: false
+      default: "80,443"
+      constraints: {minLength: 1, maxLength: 96, trim: true, singleLine: true}
+      display: {group: "Scan options", order: 7}
+      description: "One to sixteen comma-separated port numbers, without ranges. Uses unprivileged TCP connect mode."
+
+    - id: "rate"
+      label: "Probe rate"
+      type: "select"
+      required: false
+      options:
+        - "10"
+        - "25"
+        - "50"
+      default: "25"
+      display: {group: "Scan options", order: 15}
+      description: "Maximum TCP probes per second."
+
+    - id: "max-time"
+      label: "Maximum runtime in minutes"
+      type: "select"
+      required: false
+      options: ["1", "5", "10"]
+      default: "5"
+      display: {group: "Runtime", order: 90}
+    - id: "authorized"
+      label: "I am authorized to assess the target or query above"
+      type: "boolean"
+      required: true
+      constraints: {mustBeTrue: true}
+      display: {group: "Authorization", order: 99}
+
+  outputs:
+    - {id: summary, label: Run summary, source: result.summary, view: text}
+    - {id: naabu-result, label: Verified TCP ports, source: result.naabu.observations, view: table}
+
+  interfaces: []
+  permissions:
+    radar: []
+    egress:
+      - "radar-authorized-targets"
+  contributions:
+    - slot: "project.detail"
+      label: "Run Naabu"
+      reads:
+        - "project.name"
+        - "project.description"
+        - "project.project_slug"
+  templates:
+    inputs: ["ports","rate"]
+    presets:
+      - id: bounded-default
+        name: Bounded default settings
+        values: {"ports":"80,443","rate":"10"}
+  result:
+    contract: radar36.result/v1
+    artifacts: /workspace/output
+  lifecycle:
+    maxRuntime: "30m"
+    onComplete: "destroy"
+  how_to_use: "Run from the owning project, confirm the exact authorized target and bounded scan options, then review individual result rows before adding selected project drafts. JSON results and native reports remain under Artifacts."

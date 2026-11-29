@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>nginx — Radar36 port-forward</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, sans-serif;
+      background: #0b1020; color: #e6ebff;
+    }
+    .card {
+      max-width: 34rem; padding: 2rem 2.25rem; border-radius: 14px;
+      background: #141b33; border: 1px solid #2a3352;
+    }
+    h1 { margin: 0 0 .25rem; font-size: 1.5rem; }
+    p  { margin: .5rem 0; color: #a8b3d4; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #0b1020; padding: .15rem .4rem; border-radius: 5px;
+      border: 1px solid #2a3352; font-size: .875em;
+    }
+    .ok { color: #6ee7a8; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>nginx is serving <span class="ok">✓</span></h1>
+    <p>
+      You are reading this through the Radar36 port-forward: the browser talks to
+      the registry, which reverse-proxies this container's port <code>8080</code>
+      on an internal no-egress bridge. The container has no published port and no
+      route to the internet.
+    </p>
+    <p>Liveness probe: <code>./healthz</code></p>
+  </div>
+</body>
+</html>

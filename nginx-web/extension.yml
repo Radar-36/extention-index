@@ -1,0 +1,73 @@
+# Basic nginx served through the authenticated Radar36 WebSocket tunnel.
+#
+# The simplest possible `mode: web` extension: no inputs, no Radar36 identity,
+# no inline API — just a server on a port that the registry reverse-proxies to
+# the browser. Start it from the admin console, open the URL, stop it.
+#
+# The container runs on an internal no-egress bridge with NO published port:
+# the only way in is /api/registry/sessions/<run-id>/ with a signed ticket.
+#
+# Build + pin (the digest below is a local build; re-pin after rebuilding):
+#   docker build -t radar36-demo/nginx-web:latest ./app
+#   docker inspect --format='{{index .RepoDigests 0}}' radar36-demo/nginx-web:latest
+
+apiVersion: extensions.radar36.com/v1
+kind: Extension
+
+metadata:
+  id: nginx-web
+  name: "NGINX Web Session Demo"
+  version: "0.1.1"
+  description: "Demonstrates an authenticated web session with NGINX. Intended for extension integration testing; this demo does not perform a security assessment."
+  icon: 🌐
+  category: web
+
+  presentation:
+    icon: shield
+    accent: indigo
+    tags: ["Demo"]
+spec:
+  execution: {type: long}
+  contributions:
+    - slot: project.detail
+      label: "Open NGINX session demo"
+      reads: [project.name]
+  container:
+    image: darkmoonradar36c84d91.azurecr.io/extensions/nginx-web@sha256:4198347a6626dd74ce3d6a7471881dd4efb5c57e2a6afc59345156e1c3c332c8
+    pull:
+      access: private
+    # Required by the contract (1-64 args). The image clears its ENTRYPOINT so
+    # this runs directly — an image that kept one would run it twice, since
+    # command is appended to the entrypoint, not substituted for it.
+    command: ["nginx", "-g", "daemon off;"]
+    mode: web
+
+  resources:
+    cpu: 1
+    memory: 512Mi   # contract floor; nginx itself needs far less
+    disk: 1Gi
+
+  # Nothing to ask the operator for: it just serves.
+  inputs: []
+
+  # Port 8080, not 80 — the executor drops CAP_NET_BIND_SERVICE and runs as
+  # uid 10001, so a privileged port cannot be bound. Must match nginx.conf.
+  interfaces:
+    - id: http
+      type: http
+      route: integration
+      port: 8080
+
+  permissions:
+    radar: []
+    egress: []
+
+  result:
+    contract: radar36.result/v1
+    artifacts: /workspace/output
+
+  lifecycle:
+    # A session holds a concurrency slot for its whole life, so keep the
+    # demo short — stop it from the console when you are done.
+    maxRuntime: 1h
+    onComplete: destroy

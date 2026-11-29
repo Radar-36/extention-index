@@ -1,0 +1,113 @@
+apiVersion: extensions.radar36.com/v1
+kind: Extension
+metadata:
+  id: dirb
+  name: "DIRB Content Discovery"
+  version: "0.1.2"
+  description: "Discovers paths on one authorized website and returns HTTP 200, 401 and 403 responses for scope review."
+  category: asset-discovery
+  presentation:
+    icon: search
+    accent: cyan
+    tagline: Review discovered paths before further testing.
+    tags: [Content discovery, Scope review]
+spec:
+  execution: {type: long}
+  container:
+    image: darkmoonradar36c84d91.azurecr.io/extensions/dirb@sha256:4f6d311fb31cf7ab6682b9ae506d69c00252f2f20e35682181ddf04b076a3fb4
+    pull: {access: private}
+    command: ["/app/run"]
+    mode: headless
+  resources: {cpu: 1, memory: 512Mi, disk: 1Gi, interruptible: true}
+  contributions:
+    - slot: project.detail
+      label: Discover paths with DIRB
+      reads: [project.name, project.project_slug]
+  inputs:
+    - id: project
+      display: {group: "Context", order: 11}
+      label: Project
+      type: radar.project
+      required: true
+    - id: target
+      display: {group: "Target", order: 12}
+      label: Authorized base URL
+      type: url
+      required: true
+      description: HTTP(S) origin with a trailing slash, including a port if needed. Confirm authorization before running.
+      constraints: {maxLength: 300, singleLine: true, trim: true}
+    - id: paths
+      display: {group: "Scan options", order: 13}
+      label: Path list
+      type: text
+      required: true
+      description: One relative path per line, at most 100 paths. No URL, leading slash or traversal segments.
+      default: "admin\nlogin\nrobots.txt"
+      constraints: {maxLength: 10000, trim: true}
+    - id: extensions
+      display: {group: "Scan options", order: 14}
+      label: Extensions (optional)
+      type: string
+      required: false
+      description: Comma-separated extensions such as .php,.html; at most five. DIRB -X applies them to each word.
+      constraints: {maxLength: 59, singleLine: true, trim: true}
+  hooks:
+    review-dirb:
+      kind: transform
+      runtime: quickjs-wasm/v1
+      reads: [result.dirb.review_responses]
+      limits: {wallMs: 50, memoryMiB: 8, outputBytes: 16384}
+      code: |
+        (ctx) => {
+          const rows = [];
+          let size = 2;
+          for (const item of ctx.result.dirb.review_responses.slice(0, 256)) {
+            const row = item;
+            const added = JSON.stringify(row).length + (rows.length ? 1 : 0);
+            if (size + added > 4000) break;
+            rows.push(row);
+            size += added;
+          }
+          return rows;
+        }
+      outputSchema:
+        type: array
+        maxItems: 256
+        items:
+          type: object
+          properties:
+            url: {type: string, maxLength: 2048}
+            status: {type: number}
+            bytes: {type: number}
+          required: [url, status, bytes]
+          additionalProperties: false
+  outputs:
+    - {id: review-omitted, label: "Rows omitted from preview (full list below)", source: result.dirb.review_omitted, view: text}
+    - id: scope-review
+      label: Scope preview (256 rows max; full list below)
+      source: result.dirb.review_responses
+      view: table
+      transformHook: review-dirb
+    - {id: summary, label: Summary, source: result.summary, view: text}
+    - {id: responses, label: "Paths with HTTP 200 / 401 / 403", source: result.dirb.responses, view: json}
+  interfaces: []
+  permissions:
+    radar: []
+    egress: [radar-authorized-targets]
+  templates:
+    inputs: ["paths","extensions"]
+    presets:
+      - id: bounded-default
+        name: Bounded default settings
+        values: {"paths":"admin\nlogin\nrobots.txt","extensions":""}
+  result:
+    contract: radar36.result/v1
+    artifacts: /workspace/output
+  lifecycle: {maxRuntime: 5m, onComplete: destroy}
+  how_to_use: >-
+    Open a project, choose Discover paths with DIRB and enter an authorized HTTP(S)
+    origin ending in /. Review the path list and optional extensions. This runs
+    DIRB CLI without recursive scanning or redirect following, with a three-minute
+    deadline and a 200ms request delay. Review returned 200/401/403 paths and confirm
+    each is in scope before manually launching another tool. Results are observations,
+    not confirmed vulnerabilities; no asset or vulnerability records are written.

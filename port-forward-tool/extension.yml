@@ -1,0 +1,93 @@
+# Web Tunnel Tool — example of exposing any basic tool through the authenticated
+# registry-to-VM WebSocket tunnel.
+#
+# The point: any tool that listens on a port can be wrapped as a `mode: web`
+# extension and served to the browser at a web URL. This example is a minimal
+# HTTP utility ("Tool Console") that proves the pattern — swap the container
+# for your own tool image and it works the same way.
+#
+# Browser access: the container runs on the internal no-egress bridge; the
+# registry reverse-proxies /api/registry/sessions/{id}/... to its port 8080.
+# The tool's own UI uses RELATIVE urls so it works through the proxy, and it
+# exposes inline get/set functions the frontend can call directly.
+#
+# Local build (tested with the same flow):
+#   docker build -t radar36-demo/port-forward-tool:latest ./app
+#   # then replace the digest below (digest-pinning is enforced in prod).
+
+apiVersion: extensions.radar36.com/v1
+kind: Extension
+
+metadata:
+  id: port-forward-tool
+  name: "Web Tunnel Console Demo"
+  version: "0.1.1"
+  description: "Demonstrates an authenticated HTTP tool session with status and session-label controls. Intended for extension integration testing; session changes do not update project findings."
+  icon: 🧰
+  category: web
+
+  presentation:
+    icon: shield
+    accent: indigo
+spec:
+  execution: {type: long}
+  contributions:
+    - slot: project.detail
+      label: "Open web tunnel demo"
+      reads: [project.name]
+  container:
+    # Digest of the locally built image (see README "Build + pin the image").
+    # Rebuilding the container changes this — re-pin it or the run cannot start.
+    image: darkmoonradar36c84d91.azurecr.io/extensions/port-forward-tool@sha256:cabcfa64e5a8c79968b76cebc109dfdce2dcae773ffb99125b75b23c87cb828e
+    pull:
+      access: private
+    command: ["/usr/local/bin/python", "/app/tool.py"]
+    mode: web
+
+  resources:
+    cpu: 1
+    memory: 512Mi
+    disk: 1Gi
+
+  # A basic tool usually has no Radar36 input; it runs behind the WebSocket tunnel.
+  inputs: []
+
+  interfaces:
+    - id: http
+      type: http
+      route: integration
+      port: 8080
+
+  permissions:
+    radar: []
+    egress: []
+
+  result:
+    contract: radar36.result/v1
+    artifacts: /workspace/output
+
+  # Inline functions the frontend can call at
+  # /api/registry/sessions/{id}/api/{name} to get/set the tool's data.
+  api:
+    inline:
+      - name: get-status
+        method: GET
+        path: /api/status
+        description: Return the tool's current status + data
+        output: {type: json}
+      - name: set-label
+        method: POST
+        path: /api/set-label
+        description: Update the tool's label
+        input:
+          type: json
+          schema:
+            type: object
+            properties:
+              label: {type: string}
+            required: [label]
+        output: {type: json}
+
+  lifecycle:
+    maxRuntime: 4h
+    onComplete: destroy

@@ -1,0 +1,53 @@
+# Publish only the catalog and its build inputs.
+*
+!/.gitignore
+!/index.yml
+!/LICENSE
+!/README.md
+!/THIRD_PARTY_NOTICES.md
+
+# Indexed extensions
+!/amass/
+!/dirb/
+!/httpx/
+!/ifconfig-me/
+!/katana/
+!/naabu/
+!/nginx-web/
+!/port-forward-tool/
+!/project-describe/
+!/subfinder/
+!/testssl/
+!/testssl-copy/
+!/uncover/
+!/vnc-desktop/
+!/web-vuln-console/
+!/*/extension.yml
+
+# Image build inputs
+!/*/app/
+!/*/app/Dockerfile
+!/*/app/LICENSE*
+!/*/app/go.mod
+!/*/app/go.sum
+!/*/app/package-help.txt
+!/*/app/run
+!/*/app/shared-packages.json
+!/*/app/*.conf
+!/*/app/*.go
+!/*/app/*.html
+!/*/app/*.jq
+!/*/app/*.js
+!/*/app/*.patch
+!/*/app/*.py
+!/*/app/*.sh
+
+# Local tests and fixtures
+/*/app/fixture.py
+/*/app/test-*
+/*/app/*_test.go
+
+# Shared Python adapter
+!/_shared/
+!/_shared/radar_adapter/
+!/_shared/radar_adapter/*.py

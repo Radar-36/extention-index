@@ -1,0 +1,18 @@
+apiVersion: extensions.radar36.com/v1
+kind: ExtensionIndex
+extensions:
+  - path: amass/extension.yml
+  - path: dirb/extension.yml
+  - path: httpx/extension.yml
+  - path: ifconfig-me/extension.yml
+  - path: katana/extension.yml
+  - path: naabu/extension.yml
+  - path: nginx-web/extension.yml
+  - path: port-forward-tool/extension.yml
+  - path: project-describe/extension.yml
+  - path: subfinder/extension.yml
+  - path: testssl/extension.yml
+  - path: testssl-copy/extension.yml
+  - path: uncover/extension.yml
+  - path: vnc-desktop/extension.yml
+  - path: web-vuln-console/extension.yml

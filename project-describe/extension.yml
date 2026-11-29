@@ -1,0 +1,87 @@
+# Project describe — example Radar36 extension driven from a project page.
+# This single file is the whole contract. Connect the repository from the
+# admin Extensions dashboard; Radar36 reads only this file.
+#
+# It is the reference for spec.contributions: the block that puts a button on a
+# Radar36 entity page. A contribution is a DECLARATION, never code — Radar36
+# renders the button itself, and the only author-supplied values that reach a
+# browser are the plain-text label and the emoji.
+#
+# Local build (for testing the executor):
+#   docker build -t radar36-demo/project-describe:latest ./app
+#   then update spec.container.image below (digest-pinning is enforced in prod).
+
+apiVersion: extensions.radar36.com/v1
+kind: Extension
+
+metadata:
+  id: project-describe             # Lowercase and stable.
+  name: "Project Summary"
+  version: "0.2.1"
+  icon: 📋
+  description: "Summarizes a project's recorded scope, schedule and assessment context using the project data available to this extension."
+
+  presentation:
+    icon: code
+    accent: indigo
+spec:
+  execution:
+    type: short
+
+  container:
+    image: darkmoonradar36c84d91.azurecr.io/extensions/project-describe@sha256:c42feb86d0dffaba50a1746e26ae98442b4413ab89c67b550bbcaf011feda332
+    pull:
+      access: private
+    command: ["/usr/local/bin/python", "/app/run.py"]
+    mode: headless
+
+  resources:
+    cpu: 1
+    memory: 512Mi
+    disk: 1Gi
+    interruptible: true
+
+  inputs:
+    - id: project
+      display: {group: "Context", order: 11}
+      label: Project
+      type: radar.project
+      required: true
+
+  outputs:
+    - {id: summary, label: Summary, source: result.summary, view: text}
+    - {id: project-context, label: Project context, source: result.project, view: json}
+
+  interfaces: []
+
+  # No delegated identity and no radar scopes: the project fields arrive in
+  # /workspace/input.json, so this extension never calls Radar36 back.
+  permissions:
+    radar: []
+    egress: []
+
+  # The button Radar36 renders on the project detail page. `reads` is enforced,
+  # not documentation: the run envelope is narrowed to exactly these fields, so
+  # asking for less really does hand over less.
+  contributions:
+    - slot: project.detail
+      label: "Summarize project"
+      icon: 📋
+      reads:
+        - project.name
+        - project.description
+        - project.status
+        - project.priority
+        - project.start_date
+        - project.due_date
+
+  result:
+    contract: radar36.result/v1
+    artifacts: /workspace/output
+
+  # No spec.mappings: the summary is read from the run's result, not written
+  # back onto the project (project fields are not writable targets).
+
+  lifecycle:
+    maxRuntime: 30s
+    onComplete: destroy
